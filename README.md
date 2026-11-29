@@ -1,103 +1,224 @@
-# MedBhasha — Bengali Clinical NER, Clustering, and Knowledge-Graph RAG
+# 🩺 MedBhasha — Bengali Clinical NER + Graph-Based RAG
 
-A complete pipeline for Bengali clinical notes, built on the team's own annotated corpus. Three stages in a single runnable notebook: Named Entity Recognition, Note Clustering with a Knowledge Graph, and Retrieval-Augmented Generation.
+[[Python](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://www.python.org/)
+[[PyTorch](https://img.shields.io/badge/PyTorch-2.0+-ee4c2c.svg)](https://pytorch.org/)
+[[Transformers](https://img.shields.io/badge/🤗_Transformers-BanglaBERT-yellow.svg)](https://huggingface.co/csebuetnlp/banglabert)
+[[License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[[ComSys](https://img.shields.io/badge/ComSys-Round_2-orange.svg)](https://github.com/HIMA6768/medbhasa-ner-bengali-nlp)
+[[Status](https://img.shields.io/badge/Status-Completed-brightgreen.svg)](https://github.com/HIMA6768/medbhasa-ner-bengali-nlp)
+[[Dataset](https://img.shields.io/badge/Dataset-18,901_Notes-blueviolet.svg)](data/)
 
-## Overview
+> **No embedding retrieval. NER + Priority + Subgraph + Cluster.**
+>
+> Bengali clinical notes are code-mixed (Bengali + English + Number). Normal embedding RAG confuses **জ্বর (fever)** with **জ্বালাপোড়া (burning)** — because their vectors are too close.
+> MedBhasha fixes it by **removing vector similarity from retrieval** and using exact entity matching instead.
 
-| Stage | Method | Output |
-| :--- | :--- | :--- |
-| 1.0 NER | BanglaBERT token classification | ner_predictions.csv |
-| 2.0 Clustering | Note embedding -> UMAP -> KMeans | cluster_analysis.csv |
-| 2.1 Knowledge Graph | NetworkKit, rule-based, LLM-free | kg_with_clusters.pkl |
-| 3.0 RAG | Two-agent: BanglaBERT tagging + KG subgraph retrieval | RAG_final_answers.csv |
+---
 
-## Architecture
+## ✨ Key Results
 
-Query -> AGENT 1 (BanglaBERT NER + Context Filter, Priority: DIAGNOSIS > SYMPTOM > MEDICATION > TEST > DOSAGE > BODY_SITE) -> KNOWLEDGE GRAPH (NetworkKit, entity_to_cluster search) -> AGENT 2 (Return full subgraph of matched cluster) -> Gemini optimisation (Future work)
+| Metric | Value |
+| :--- | :--- |
+| **Accuracy** | **0.9500** |
+| **Weighted F1** | **0.9492** |
+| **Macro F1** | **0.8001** |
+| **B- Tags F1** | **0.87 – 0.94** |
+| **RAG Coverage** | **26 / 30 queries** |
+| **Test Notes** | **1,691** |
+| **Training Notes** | **18,901** |
+| **Total Tokens** | **932,045** |
 
-Design principle: The RAG output is the knowledge-graph subgraph itself. No separate lookup from clustered_notes.csv is used. A future Gemini step will rewrite the subgraph into human-readable text without introducing facts outside the subgraph.
+---
 
-## Repository Structure
+## 🧠 How It Works
 
-TeamName_MedBhasha/
-- MedBhasha_TeamName.ipynb (Main notebook, all three stages)
-- README.md
-- requirements.txt
-- Technical_Report.pdf
-- data/Final-Perfect-Reannotated.csv
-- outputs/ner_predictions.csv, cluster_analysis.csv, RAG_final_answers.csv
+### Architecture — 3 Phases
 
-## How to Run
+```mermaid
+flowchart LR
+    A[📝 Bengali Clinical Note<br/>Code-Mixed] --> B[Phase 1: BanglaBERT NER<br/>Token Classification]
+    B --> C[Phase 2: Clustering<br/>BERT 768 + KG 128 = 896<br/>UMAP 20 → HDBSCAN / KMeans-15]
+    C --> D[Phase 3: RAG - 2 Agents<br/>Agent1: NER + Priority<br/>Agent2: Subgraph + Cluster]
+    D --> E[✅ Final Answer<br/>Top 3 Notes - Hallucination Free]
+```
 
-Option 1: Google Colab / Kaggle (Recommended)
-1. Open MedBhasha_TeamName.ipynb
-2. Select Runtime -> Run All
-3. Wait approx 15-20 minutes. Three output CSVs are regenerated in outputs/.
+### RAG Flow — No Vector Search
 
-Option 2: Local (VS Code)
-pip install -r requirements.txt, then run notebook cells sequentially.
-GPU recommended for BanglaBERT training and inference.
+```mermaid
+flowchart TD
+    Q[❓ Query: রোগীর জ্বর এবং কাশি আছে] --> NER[BERT NER<br/>জ্বর = SYMPTOM<br/>কাশি = SYMPTOM]
+    NER --> PRI[⚡ Priority Filter<br/>DIAGNOSIS > SYMPTOM > MEDICATION]
+    PRI --> SUB[🕸️ Subgraph Search<br/>kg_networkkit.pkl<br/>1-hop neighbours]
+    SUB --> CLU[🎯 Best Cluster<br/>cluster_analysis.csv]
+    CLU --> RET[📄 Top 3 Notes Retrieved]
+    RET --> OUT[✅ Final Output]
+```
 
-## Stage 1 - NER with BanglaBERT
+### Why Not Normal RAG?
 
-Model: BanglaBERT, fine-tuned for token classification.
-Labels: DIAGNOSIS, SYMPTOM, MEDICATION, TEST, DOSAGE, BODY_SITE, plus O, in BIO format.
-Training data: Final-Perfect-Reannotated.csv - team's own corpus, re-annotated to full guideline compliance.
-Inference: Test note whitespace-tokenised, chunked to 120 tokens, first-subword predictions retained.
-Example: Rogir jor ebong kashi ache -> jor = B-SYMPTOM, kashi = B-SYMPTOM.
+```mermaid
+flowchart LR
+    subgraph NormalRAG[❌ Normal Embedding RAG]
+        A1[জ্বর] --- A2[জ্বালাপোড়া]
+        A1 --- A3[Similar Vector]
+        A2 --- A3
+    end
+    subgraph MedBhasha[✅ MedBhasha]
+        B1[জ্বর = SYMPTOM] --> B2[Exact Match]
+        B2 --> B3[Correct Cluster]
+    end
+```
 
-## Stage 2 - Clustering
+---
 
-Embedding: BanglaBERT last hidden state, mean-pooled -> 768-dim per note.
-UMAP: 768 -> 20 (n_neighbors=15, min_dist=0.1, random_state=42).
-Clustering: KMeans, k=15, random_state=42, n_init=10.
+## 📁 Repo Structure
 
-Clustering Decision: HDBSCAN to KMeans
-HDBSCAN was evaluated first. It produced a degenerate mega-cluster: Cluster 16 contained approx 16,490 notes (85-90% of corpus), mixing OPD notes, research case reports, and rare diseases. Its subgraph contained hundreds of unrelated entities for common queries.
-Decision: HDBSCAN replaced by KMeans (k=15) for final submission. KMeans yields balanced, stable clusters and identical behaviour on train and test.
+```bash
+medbhasa-ner-bengali-nlp/
+├── README.md
+├── requirements.txt
+├── .gitignore
+├── notebooks/
+│   └── MedBhasha_Main.ipynb
+├── src/
+│   ├── rag_function.py          # rag_answer(query)
+│   ├── run_rag_queries.py       # 30 queries -> RAG_final_answers.csv
+│   └── eda_report.py
+├── data/
+│   ├── Final_train_dataset_part1_of_5.csv
+│   ├── Final_train_dataset_part2_of_5.csv
+│   ├── Final_train_dataset_part3_of_5.csv
+│   ├── Final_train_dataset_part4_of_5.csv
+│   └── Final_train_dataset_part5_of_5.csv
+├── reports/
+│   ├── MedBhasha_Technical_Report_Revised.pdf
+│   ├── EDA-Report-Final.pdf
+│   └── Strength_Weakness_Slide.pptx
+└── outputs_sample/
+    ├── ner_predictions_sample.csv
+    └── RAG_final_answers_sample.csv
+```
 
-## Stage 2.1 - Knowledge Graph (NetworkKit)
+---
 
-Library: NetworkKit, selected for scalability to approx 1 million entities.
-Construction: Rule-based and LLM-free.
-Nodes: Entities reconstructed from BIO tags, with count and label attributes.
-Edges: Entity-Entity co-occurrence within same note; Entity -> CLUSTER_X (BELONGS_TO).
-Storage: kg_with_clusters.pkl (gpickle).
-Graph embedding: NetworkKit native embedding.
+## 📊 Dataset
 
-## Stage 3 - RAG (Two-Agent)
+| File | Rows | Notes | Description |
+| :--- | :--- | :--- | :--- |
+| `Final_train_dataset_part1_of_5.csv` | 156,655 | 3,781 | Part 1 |
+| `Final_train_dataset_part2_of_5.csv` | 182,254 | 3,781 | Part 2 |
+| `Final_train_dataset_part3_of_5.csv` | 187,752 | 3,781 | Part 3 |
+| `Final_train_dataset_part4_of_5.csv` | 205,845 | 3,781 | Part 4 |
+| `Final_train_dataset_part5_of_5.csv` | 199,539 | 3,777 | Part 5 |
+| **Total** | **932,045** | **18,901** | **Full dataset** |
 
-Agent 1: Query -> BanglaBERT -> BIO -> entities sorted by priority DIAGNOSIS > SYMPTOM > MEDICATION > TEST > DOSAGE > BODY_SITE.
-KG Search: Priority-ordered entities searched via entity_to_cluster. First matching entity determines cluster ID. Full subgraph retrieved.
-Agent 2: Returns {cluster, subgraph, subgraph_size} as-is. Subgraph is RAG output.
-Future: Gemini generate_content / invoke with prompt constrained to subgraph only. Excluded from submitted output to avoid hallucination and keep reproducibility without API key.
+> Dataset is split into 5 parts because GitHub has a 100 MB file limit. No note is split across parts.
 
-## Outputs
+**Recombine:**
+```python
+import pandas as pd, glob
+files = sorted(glob.glob("data/Final_train_dataset_part*_of_5.csv"))
+df = pd.concat([pd.read_csv(f) for f in files], ignore_index=True)
+# 932,045 rows, 18,901 notes
+```
 
-ner_predictions.csv: note_id, token, pred_label
-cluster_analysis.csv: note_id, cluster_id, note_text
-RAG_final_answers.csv: query_id, query_text, cluster, subgraph
-Evaluation: Entity-level F1 and NMI/ARI computed by organisers against hidden gold labels. No local values claimed.
+**Columns:** `note_id, token, tag` — BIO format
+**Entity Types:** `DIAGNOSIS, SYMPTOM, MEDICATION, TEST, DOSAGE, BODY_SITE, TEMPORAL, TEST_RESULT, PROCEDURE, NEGATION_UNCERTAINTY`
 
-## Requirements
+**Sources:** Europe PMC + PubMed → adapted to Bengali code-mixed clinical style
 
-torch==2.1.0
-transformers==4.36.0
-scikit-learn==1.3.2
-umap-learn==0.5.5
-pandas==2.1.4
-numpy==1.26.2
-networkkit==11.0
-seqeval==1.2.2
+---
 
+## 🚀 Quick Start
 
+### 1. Install
+```bash
+pip install -r requirements.txt
+```
 
-## Limitations
+### 2. Recombine Dataset (if needed)
+```bash
+python src/recombine.py
+```
 
-- HDBSCAN mega-cluster showed density-based clustering is fragile on mixed OPD and case-report corpus.
-- Released test set has no gold labels, so local F1/NMI/ARI cannot be reported.
-- RAG returns subgraph without LLM rewriting - precise but not yet conversational.
-- Long notes truncated to 128 tokens.
-- When entity appears in multiple clusters, first cluster retained.
+### 3. Run RAG
+```python
+from src.rag_function import rag_answer
 
+out = rag_answer("রোগীর জ্বর এবং কাশি আছে।")
+print(out["entities"])  # [('জ্বর','SYMPTOM'), ('কাশি','SYMPTOM')]
+print(out["cluster"])   # e.g. 3
+print(out["final_output"])
+```
+
+### 4. Run All 30 Queries
+```bash
+python src/run_rag_queries.py
+# Output: RAG_final_answers.csv
+```
+
+### 5. Train (Optional)
+Open `notebooks/MedBhasha_Main.ipynb` on Kaggle — BanglaBERT training, 3 epochs, batch 32, max_len 128.
+
+---
+
+## 📈 EDA Highlights
+
+- **Avg Note Length:** 49.31 tokens (Median 51, Min 4, Max 256)
+- **O-tag:** 68.41% — class imbalance is high
+- **Top Entity:** TEMPORAL (70,830 spans) > DIAGNOSIS (41,681) > BODY_SITE (27,479)
+- **Rare Entities:** MEDICATION (5,433) & DOSAGE (4,949) — low support
+
+---
+
+## ✅ Strengths
+
+- **Graph-based NER, not embedding search** — exact entities + knowledge graph
+- **No similar-embedding confusion** — জ্বর vs জ্বালাপোড়া no longer mixed
+- **Hallucination-free** — retrieved notes themselves are the answer
+- **Clinical priority** — DIAGNOSIS > SYMPTOM > MEDICATION
+- **Fast & lightweight** — LLM-free, O(1) cluster lookup, no API cost
+
+## ⚠️ Weaknesses
+
+- **HDBSCAN failed** — Cluster 16 holds ~40% notes (mega-cluster)
+- **Retrieval too broad** for mega-cluster queries
+- **Rare I- tags low recall** — I-PROCEDURE F1 0.00, I-MEDICATION 0.43 (support 30–58)
+- **No fluent answer yet** — returns notes, LLM generator is future work
+
+> **Bottom line:** Strength = exact graph-based NER retrieval. Weakness = HDBSCAN clustering — fixable, not architectural.
+
+---
+
+## 🔮 Future Work
+
+- [ ] Targeted augmentation + class-weighted loss / CRF for rare I- tags
+- [ ] Split Cluster 16 + 1-hop subgraph filtering
+- [ ] Grounded LLM Generator (top 3 notes only as context)
+- [ ] **MedGraphDB** — regional-first NER graph DB (RocksDB + PC-RAG) for Bengali / Hindi / English
+
+---
+
+## 📄 Reports
+
+- [Technical Report (Revised)](reports/MedBhasha_Technical_Report_Revised.pdf) — Full process, exact F1 numbers
+- [EDA Report](reports/EDA-Report-Final.pdf) — Dataset analysis
+- [Strength & Weakness Slide](reports/Strength_Weakness_Slide.pptx) — 1-slide summary
+
+---
+
+## 🤝 Contributing
+
+PRs welcome! For major changes, open an issue first.
+
+## 📜 License
+
+MIT License — see [LICENSE](LICENSE)
+
+---
+
+<p align="center">
+  <b>Built for ComSys Round 2 • Bengali Clinical NLP • MedBhasha</b><br/>
+  <i>Beyond Embeddings: Subgraph + Cluster RAG for Bengali Clinical Text</i>
+</p>
 

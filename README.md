@@ -218,7 +218,7 @@ MIT License — see [LICENSE](LICENSE)
 ---
 
 <p align="center">
-  <b>Built for ComSys Round 2 • Bengali Clinical NLP • MedBhasha</b><br/>
+  <b>Built for ComSys nlp hackathon  • Bengali Clinical NLP • MedBhasha</b><br/>
   <i>Beyond Embeddings: Subgraph + Cluster RAG for Bengali Clinical Text</i>
 </p>
 

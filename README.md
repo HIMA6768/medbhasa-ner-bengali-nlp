@@ -1,12 +1,5 @@
 # 🩺 MedBhasha — Bengali Clinical NER + Graph-Based RAG
 
-[[Python](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://www.python.org/)
-[[PyTorch](https://img.shields.io/badge/PyTorch-2.0+-ee4c2c.svg)](https://pytorch.org/)
-[[Transformers](https://img.shields.io/badge/🤗_Transformers-BanglaBERT-yellow.svg)](https://huggingface.co/csebuetnlp/banglabert)
-[[License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[[ComSys](https://img.shields.io/badge/ComSys-Round_2-orange.svg)](https://github.com/HIMA6768/medbhasa-ner-bengali-nlp)
-[[Status](https://img.shields.io/badge/Status-Completed-brightgreen.svg)](https://github.com/HIMA6768/medbhasa-ner-bengali-nlp)
-[[Dataset](https://img.shields.io/badge/Dataset-18,901_Notes-blueviolet.svg)](data/)
 
 > **No embedding retrieval. NER + Priority + Subgraph + Cluster.**
 >
